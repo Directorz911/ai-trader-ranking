@@ -285,7 +285,7 @@ if (false && typeof module !== 'undefined') module.exports = { FAMS, SYMS, TFS, 
 </script>
 <script>
 // ===== ตั้งค่าการแข่งขัน =====
-const LIVE_START = Date.UTC(2026, 11, 12, 17, 0, 0);   // 13 ธ.ค. 2026 เวลา 00:00 น. (ไทย)
+const LIVE_START = Date.UTC(2026, 11, 12, 12, 0, 0);   // 12 ธ.ค. 2026 เวลา 19:00 น. (ไทย)
 const DAYS = 30, DAY = 86400e3, TOTAL0 = START_CASH * 2;
 const HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api1.binance.com'];
 const USED_TF = [...new Set(TRADERS.map(T => T.tf).concat('5m'))];
