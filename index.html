@@ -39,6 +39,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--pn2)}tr:last-child td{bo
 .note{color:var(--mu);font-size:12.5px;margin-top:22px;border-top:1px solid var(--ln);padding-top:12px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 th.grp{text-align:center;border-left:1px solid var(--ln)}td.gl,th.gl{border-left:1px solid var(--ln)}.sub{font-size:12px;color:var(--mu)}.lg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 12px}
+td.cm{white-space:normal;min-width:300px;max-width:420px;font-size:12.5px;line-height:1.45}
 </style>
 </head>
 <body>
@@ -55,7 +56,7 @@ th.grp{text-align:center;border-left:1px solid var(--ln)}td.gl,th.gl{border-left
   <span class="chip">เลเวอเรจสูงสุด <b>x2</b> · Long/Short</span><span class="chip">คู่เทรด <b>BTC · ETH · XRP</b> /USDT</span>
   <span class="chip">ค่าธรรมเนียม Spot <b>0.1%</b> · Futures <b>0.05%</b> + Funding</span><span class="chip">เทรดได้ <b>24 ชม.</b></span><span class="chip">ระยะเวลา <b>30 วัน</b></span>
 </div>
-<div class="status" id="status"><span id="stTxt">กำลังเริ่ม…</span><div class="bar" id="barW"><i id="bar"></i></div></div>
+<div class="status" id="status"><span id="stTxt">กำลังเริ่ม…</span><div class="bar" id="barW"><i id="bar"></i></div><span id="rt" class="tag"></span></div>
 <div id="wait" style="display:none;text-align:center;padding:40px 0">
   <div class="mu">การแข่งขันสดจะเริ่มใน</div><div class="cd" id="cd">--</div><div class="mu" id="cdAt"></div>
   <p><button id="goDemo" style="background:var(--ac);color:#111;font-weight:600">ดูผลซ้อมย้อนหลัง 30 วันที่ผ่านมา</button></p>
@@ -245,7 +246,7 @@ function simPort(M, T, kind, log) {
   const filt = kind ? FUT_FILT : M.filt, fee = kind ? FEE_F : FEE, sl = T.sl / 100, tp = T.tp / 100, lev = kind ? T.lev : 1;
   let cash = START_CASH, eq = START_CASH, peak = START_CASH, mdd = 0, tr = 0, win = 0, fees = 0, liq = 0;
   const qty = [0, 0, 0], pos = [0, 0, 0], entry = [0, 0, 0], cost = [0, 0, 0], blk = [0, 0, 0];
-  const rec = (j, i, side, px, q, fe, pnl, why) => { if (log) log.trades.push({ t: Ds[j].t[i], port: kind, sym: SYMS[j], side, px, q, fee: fe, pnl, why }); };
+  const rec = (j, i, side, px, q, fe, pnl, why) => { if (log) log.trades.push({ t: Ds[j].t[i], i, j, port: kind, sym: SYMS[j], side, px, q, fee: fe, pnl, why }); };
   const close = (j, i, px, why) => {
     const f = filt[SYMS[j]];
     if (!kind) { const q = Math.floor(qty[j] / f.step + 1e-9) * f.step, pr = q * px; if (!(q > 0 && pr >= f.minN)) return false; const fe = pr * fee, pnl = pr - fe - cost[j]; cash += pr - fe; qty[j] -= q; if (qty[j] < 1e-12) qty[j] = 0; fees += fe; tr++; if (pnl > 0) win++; rec(j, i, 'SELL', px, q, fe, pnl, why); }
@@ -328,24 +329,28 @@ async function loadFilters() {
     for (const s of j.symbols) for (const x of s.filters) { if (x.filterType === 'LOT_SIZE') f[s.symbol].step = +x.stepSize; if (x.filterType === 'NOTIONAL' || x.filterType === 'MIN_NOTIONAL') f[s.symbol].minN = +x.minNotional; } } catch (e) {}
   return f;
 }
+function simAll() {
+  R = TRADERS.map((T, i) => { const s = simPort(M, T, 0), f = simPort(M, T, 1); return { i, T, s, f, tot: s.eq + f.eq }; });
+  [...R].sort((a, b) => b.tot - a.tot).forEach((r, k) => r.rank = k + 1);
+}
 async function run() {
   if (busy) return; busy = true;
   try {
     const now = Date.now();
     if (mode === 'demo') { if (!END || store._mode !== 'demo') { store = { _mode: 'demo' }; START = Math.floor((now - DAYS * DAY) / 3600e3) * 3600e3; } END = Math.min(now, START + DAYS * DAY); }
     else { if (store._mode !== 'live') store = { _mode: 'live' }; START = LIVE_START; END = Math.min(now, START + DAYS * DAY); }
-    if (now < START) { $('main').style.display = 'none'; $('wait').style.display = ''; status('โหมดแข่งสด: รอเวลาเริ่มการแข่งขัน', null); countdown(); return; }
+    if (now < START) { rtStop(); $('main').style.display = 'none'; $('wait').style.display = ''; status('โหมดแข่งสด: รอเวลาเริ่มการแข่งขัน', null); countdown(); return; }
     $('wait').style.display = 'none';
     status('กำลังเชื่อมต่อ Binance…', 0);
     const filt = M ? M.filt : await loadFilters();
     await loadMarket(now);
     M = { data: {}, inv: {}, filt, last: {}, start: START, end: END };
     for (const s of SYMS) { M.data[s] = {}; M.inv[s] = {}; for (const tf of USED_TF) { const rows = [...store[s][tf].values()].sort((a, b) => a[0] - b[0]); M.data[s][tf] = makeD(rows, TFS[tf], START, END); M.inv[s][tf] = invD(M.data[s][tf]); if (tf === '5m') { let p = 0; for (const r of rows) if (r[0] < END) p = r[4]; M.last[s] = p; } } }
-    R = TRADERS.map((T, i) => { const s = simPort(M, T, 0), f = simPort(M, T, 1); return { i, T, s, f, tot: s.eq + f.eq }; });
-    [...R].sort((a, b) => b.tot - a.tot).forEach((r, k) => r.rank = k + 1);
+    simAll();
     const day = Math.min(DAYS, (END - START) / DAY), fin = END >= START + DAYS * DAY;
     status(`${mode === 'live' ? 'แข่งสด' : 'ซ้อมย้อนหลัง'} · ${fin ? (mode === 'live' ? 'จบการแข่งขันแล้ว' : 'ครบ 30 วัน') : 'วันที่ ' + Math.min(DAYS, Math.floor(day) + 1) + '/' + DAYS} · ${dt(START)} → ${dt(START + DAYS * DAY)} · อัปเดตล่าสุด ${dt(now)}`, day / DAYS);
     $('main').style.display = ''; renderTiles(); renderRank();
+    if (mode === 'live' && !fin) rtStart(); else rtStop();
   } catch (e) {
     status('เชื่อมต่อ Binance ไม่สำเร็จ (' + (e && e.message || e) + ') — ตรวจอินเทอร์เน็ตแล้วกด "อัปเดตข้อมูล" อีกครั้ง', null, true);
   } finally { busy = false; }
@@ -374,6 +379,88 @@ function renderRank() {
     <td class="num gl"><b>${money(r.tot)}</b></td><td class="num ${cls(pl)}">${pl >= 0 ? '+' : ''}${money(pl)}</td><td class="num ${cls(pl)}"><b>${pct(r.tot / TOTAL0 * 100 - 100)}</b></td>${port(r.s)}${port(r.f, r.T.lev)}</tr>`; }).join('');
 }
 
+// ---------- Real-time: ราคาสดจาก WebSocket ของ Binance ----------
+const WSS = ['wss://data-stream.binance.vision', 'wss://stream.binance.com:9443'];
+let ws = null, wsI = 0, tickT = 0, closeT = 0, openI = -1;
+function rtBadge(on, t) { const b = $('rt'); b.className = 'tag' + (on ? ' h' : ''); b.textContent = on ? '● Real-time · ราคาล่าสุด ' + new Date(t || Date.now()).toLocaleTimeString('th-TH') : mode === 'live' ? '○ กำลังเชื่อมต่อราคาสด…' : ''; }
+function rtStart() {
+  if (ws || mode !== 'live' || !M) return; rtBadge(false);
+  try { ws = new WebSocket(WSS[wsI % WSS.length] + '/stream?streams=' + SYMS.map(s => s.toLowerCase() + '@kline_5m').join('/')); } catch (e) { ws = null; return; }
+  const me = ws;
+  me.onmessage = ev => { let k; try { k = JSON.parse(ev.data).data.k; } catch (e) { return; }
+    if (!M || mode !== 'live' || !k || !(k.s in M.last) || k.t >= LIVE_START + DAYS * DAY) return;
+    M.last[k.s] = +k.c; const m = store[k.s] && store[k.s]['5m']; if (m) m.set(k.t, [k.t, +k.o, +k.h, +k.l, +k.c, +k.v]);
+    if (k.x && !closeT) closeT = setTimeout(() => { closeT = 0; run(); }, 2000);          // แท่งปิด → โหลดแท่งใหม่และให้ AI ตัดสินใจ
+    if (!tickT) tickT = setTimeout(() => { tickT = 0; if (busy || !M || mode !== 'live') return; simAll(); renderTiles(); renderRank(); rtBadge(true); if (openI >= 0 && $('ov').classList.contains('on')) liveDlg(); }, 1000); };
+  me.onerror = () => { try { me.close(); } catch (e) {} };
+  me.onclose = () => { if (ws === me) { ws = null; rtBadge(false); if (mode === 'live') setTimeout(() => { wsI++; rtStart(); }, 5000); } };
+}
+function rtStop() { if (ws) { const w = ws; ws = null; try { w.close(); } catch (e) {} } rtBadge(false); }
+
+// ---------- Comment: เหตุผลที่เข้าเทรดแต่ละไม้ (อ่านค่าอินดิเคเตอร์ ณ แท่งที่เกิดสัญญาณ) ----------
+const P = x => x < 10 ? x.toFixed(4) : x.toLocaleString('en-US', { maximumFractionDigits: 2 });
+const N1 = x => x.toFixed(1);
+const WHY = [
+  (D, p, i, L) => `SMA${p[0]} (${P(sma(D, 'c', p[0])[i])}) ${L ? 'ขึ้นมาอยู่เหนือ' : 'ลงมาอยู่ต่ำกว่า'} SMA${p[1]} (${P(sma(D, 'c', p[1])[i])}) → เทรนด์${L ? 'ขาขึ้น' : 'ขาลง'}`,
+  (D, p, i, L) => `EMA${p[0]} (${P(ema(D, 'c', p[0])[i])}) ${L ? 'ขึ้นมาอยู่เหนือ' : 'ลงมาอยู่ต่ำกว่า'} EMA${p[1]} (${P(ema(D, 'c', p[1])[i])}) → เทรนด์${L ? 'ขาขึ้น' : 'ขาลง'}`,
+  (D, p, i, L) => `EMA${p[0]} / EMA${p[1]} / EMA${p[2]} เรียงตัว${L ? 'ขาขึ้น' : 'ขาลง'} (${P(ema(D, 'c', p[0])[i])} / ${P(ema(D, 'c', p[1])[i])} / ${P(ema(D, 'c', p[2])[i])})`,
+  (D, p, i, L) => { const m = ema(D, 'c', p[0])[i] - ema(D, 'c', p[1])[i]; return `MACD (${p[0]},${p[1]},${p[2]}) = ${m.toFixed(Math.abs(m) < 10 ? 4 : 2)} ตัด${L ? 'ขึ้นเหนือ' : 'ลงต่ำกว่า'}เส้น Signal → โมเมนตัม${L ? 'ขาขึ้น' : 'ขาลง'}`; },
+  (D, p, i, L) => `RSI${p[0]} = ${N1(rsi(D, p[0])[i])} ${L ? `ต่ำกว่า ${p[1]} (Oversold) → ซื้อรอเด้ง` : `สูงกว่า ${100 - p[1]} (Overbought) → Short รอย่อ`}`,
+  (D, p, i, L) => `RSI${p[0]} = ${N1(rsi(D, p[0])[i])} ${L ? `ต่ำกว่า ${p[1]} ขณะราคา (${P(D.c[i])}) ยังเหนือ SMA${p[2]} (${P(sma(D, 'c', p[2])[i])}) → ซื้อย่อในขาขึ้น` : `สูงกว่า ${100 - p[1]} ขณะราคา (${P(D.c[i])}) อยู่ใต้ SMA${p[2]} (${P(sma(D, 'c', p[2])[i])}) → Short เด้งในขาลง`}`,
+  (D, p, i, L) => { const m = sma(D, 'c', p[0])[i], s = std(D, 'c', p[0])[i]; return `ราคาปิด (${P(D.c[i])}) ${L ? `หลุดกรอบล่าง Bollinger (${P(m - p[1] * s)})` : `ทะลุกรอบบน Bollinger (${P(m + p[1] * s)})`} → ${L ? 'ซื้อ' : 'Short'} รอกลับเข้าค่าเฉลี่ย (${P(m)})`; },
+  (D, p, i, L) => { const m = sma(D, 'c', p[0])[i], s = std(D, 'c', p[0])[i]; return `ราคาปิด (${P(D.c[i])}) ${L ? `ทะลุกรอบบน Bollinger (${P(m + p[1] * s)})` : `หลุดกรอบล่าง Bollinger (${P(m - p[1] * s)})`} → ตามแรง${L ? 'ทะลุขึ้น' : 'ทะลุลง'}`; },
+  (D, p, i, L) => `ราคาปิด (${P(D.c[i])}) ${L ? `ทะลุ High สูงสุด ${p[0]} แท่ง (${P(hi(D, 'h', p[0])[i - 1])})` : `หลุด Low ต่ำสุด ${p[0]} แท่ง (${P(lo(D, 'l', p[0])[i - 1])})`} → Breakout แบบ Turtle`,
+  (D, p, i, L) => `ราคาปิด (${P(D.c[i])}) ${L ? 'ทะลุขึ้นเหนือ' : 'หลุดลงใต้'}เส้น Supertrend (ATR${p[0]} ×${p[1]}) → เทรนด์พลิกเป็น${L ? 'ขาขึ้น' : 'ขาลง'}`,
+  (D, p, i, L) => `Tenkan (${P(mid(D, p[0])[i])}) ${L ? 'เหนือ' : 'ต่ำกว่า'} Kijun (${P(mid(D, p[1])[i])})${p[3] ? ` และราคา (${P(D.c[i])}) อยู่${L ? 'เหนือ' : 'ใต้'}เมฆ` : ''} → Ichimoku ${L ? 'ขาขึ้น' : 'ขาลง'}`,
+  (D, p, i, L) => `Stochastic %K${p[0]} = ${N1(stoch(D, p[0])[i])} ${L ? `ต่ำกว่า ${p[1]} (Oversold) → ซื้อรอเด้ง` : `สูงกว่า ${100 - p[1]} (Overbought) → Short รอย่อ`}`,
+  (D, p, i, L) => `Williams %R${p[0]} = ${N1(wpr(D, p[0])[i])} ${L ? `ต่ำกว่า ${p[1]} (Oversold) → ซื้อรอเด้ง` : `สูงกว่า ${-100 - p[1]} (Overbought) → Short รอย่อ`}`,
+  (D, p, i, L) => `ราคาปิด (${P(D.c[i])}) วิ่ง${L ? 'ขึ้น' : 'ลง'}จากราคาเปิด (${P(D.o[i])}) เกิน ${p[0]} เท่าของกรอบ ${p[1]} แท่งก่อนหน้า (${P(hi(D, 'h', p[1])[i - 1] - lo(D, 'l', p[1])[i - 1])}) → ถือ ${p[2]} แท่ง`,
+  (D, p, i, L) => { const e = ema(D, 'c', p[0])[i], a = atr(D, 14)[i]; return `ราคาปิด (${P(D.c[i])}) ${L ? `ทะลุกรอบบน Keltner (${P(e + p[1] * a)})` : `หลุดกรอบล่าง Keltner (${P(e - p[1] * a)})`} → ตามเทรนด์${L ? 'ขาขึ้น' : 'ขาลง'}`; },
+  (D, p, i, L) => { const x = adx(D, p[0]); return `ADX${p[0]} = ${N1(x.adx[i])} สูงกว่า ${p[1]} (เทรนด์แข็งแรง) และ ${L ? '+DI' : '−DI'} นำ (+DI ${N1(x.p[i])} / −DI ${N1(x.m[i])})`; },
+  (D, p, i, L) => `Parabolic SAR พลิกมาอยู่${L ? 'ใต้' : 'เหนือ'}ราคา (${P(D.c[i])}) → กลับตัวเป็น${L ? 'ขาขึ้น' : 'ขาลง'}`,
+  (D, p, i, L) => `CCI${p[0]} = ${N1(cci(D, p[0])[i])} ${L ? `สูงกว่า +${p[1]}` : `ต่ำกว่า −${p[1]}`} → แรง${L ? 'ซื้อ' : 'ขาย'}ผิดปกติ ตามเทรนด์`,
+  (D, p, i, L) => `ผลตอบแทนย้อนหลัง ${p[0]} แท่ง = ${pct((D.c[i] / D.c[i - p[0]] - 1) * 100)} → โมเมนตัม${L ? 'เป็นบวก ถือ Long' : 'เป็นลบ ถือ Short'}`,
+  (D, p, i, L) => { const z = (D.c[i] - sma(D, 'c', p[0])[i]) / std(D, 'c', p[0])[i]; return `Z-Score (${p[0]} แท่ง) = ${z.toFixed(2)} ${L ? `ต่ำกว่า ${p[1]}` : `สูงกว่า +${-p[1]}`} → ราคาเบี่ยงจากค่าเฉลี่ยมาก ${L ? 'ซื้อ' : 'Short'} รอกลับ`; },
+  (D, p, i, L) => { const w = vwap(D, p[0])[i]; return `ราคาปิด (${P(D.c[i])}) ${L ? 'ต่ำกว่า' : 'สูงกว่า'} VWAP ${p[0]} แท่ง (${P(w)}) อยู่ ${Math.abs((D.c[i] / w - 1) * 100).toFixed(2)}% (เกณฑ์ ${p[1]}%) → ${L ? 'ซื้อ' : 'Short'} รอกลับสู่ VWAP`; },
+  (D, p, i, L) => `ราคาปิด (${P(D.c[i])}) ${L ? `ทะลุกรอบบนกล่อง Darvas ${p[0]} แท่ง (${P(hi(D, 'h', p[0])[i - 1])})` : `หลุดกรอบล่างกล่อง Darvas ${p[0]} แท่ง (${P(lo(D, 'l', p[0])[i - 1])})`} พร้อมวอลุ่ม ${(D.v[i] / sma(D, 'v', p[0])[i - 1]).toFixed(1)} เท่าของค่าเฉลี่ย`,
+  (D, p, i, L) => `แท่ง Heikin Ashi ${L ? 'เขียว' : 'แดง'}ติดกัน ${p[0]} แท่ง → เทรนด์${L ? 'ขาขึ้น' : 'ขาลง'}ชัดเจน`,
+  (D, p, i, L) => `OBV ${L ? 'อยู่เหนือ' : 'อยู่ใต้'} EMA${p[0]} ของตัวเอง และราคา (${P(D.c[i])}) ${L ? 'เหนือ' : 'ใต้'} EMA${p[1]} (${P(ema(D, 'c', p[1])[i])}) → วอลุ่มหนุน${L ? 'ขาขึ้น' : 'ขาลง'}`,
+  (D, p, i, L) => { const m = sma(D, 'c', p[0])[i]; return `ราคาปิด (${P(D.c[i])}) ${L ? 'ต่ำกว่า' : 'สูงกว่า'} SMA${p[0]} (${P(m)}) อยู่ ${Math.abs((D.c[i] / m - 1) * 100).toFixed(2)}% (เกณฑ์ ${p[1]}%) → ${L ? 'ซื้อ' : 'Short'} รอกลับเข้าเส้น`; },
+  (D, p, i, L) => `เส้น Hull MA${p[0]} (${P(hma(D, p[0])[i])}) ${L ? 'ชี้ขึ้น' : 'ชี้ลง'}${p[1] ? ` และราคา (${P(D.c[i])}) อยู่${L ? 'เหนือ' : 'ใต้'}เส้น` : ''}`,
+  (D, p, i, L) => { const a = aroon(D, p[0]); return `Aroon ${L ? 'Up' : 'Down'} สูงกว่า ${p[1]} และนำอีกฝั่ง (Up ${N1(a.up[i])} / Down ${N1(a.dn[i])}) → เริ่มเทรนด์${L ? 'ขาขึ้น' : 'ขาลง'}`; },
+  (D, p, i, L) => `ราคา (${P(D.c[i])}) อยู่${L ? 'เหนือ' : 'ใต้'} EMA${p[0]} (${P(ema(D, 'c', p[0])[i])}) แต่ RSI${p[1]} ${L ? `ย่อลงมาที่ ${N1(rsi(D, p[1])[i])} (ต่ำกว่า ${p[2]})` : `เด้งขึ้นมาที่ ${N1(rsi(D, p[1])[i])} (สูงกว่า ${100 - p[2]})`} → เข้าจังหวะ${L ? 'ย่อในขาขึ้น' : 'เด้งในขาลง'}`,
+  (D, p, i, L) => `EMA${p[0]} (${P(ema(D, 'c', p[0])[i])}) ${L ? 'เหนือ' : 'ใต้'} EMA${p[1]} (${P(ema(D, 'c', p[1])[i])}) และ RSI7 = ${N1(rsi(D, 7)[i])} ${L ? `สูงกว่า ${p[2]}` : `ต่ำกว่า ${100 - p[2]}`} → เก็บกำไรสั้นฝั่ง${L ? 'ขึ้น' : 'ลง'}`,
+  (D, p, i, L) => `เกิดแท่งเทียน ${L ? 'Bullish' : 'Bearish'} Engulfing (แท่งกลืนกิน)${p[0] ? ` ขณะราคาอยู่${L ? 'เหนือ' : 'ใต้'} EMA${p[0]} (${P(ema(D, 'c', p[0])[i])})` : ''} → ถือ ${p[1]} แท่ง`,
+  (D, p, i, L) => `MFI${p[0]} = ${N1(mfi(D, p[0])[i])} ${L ? `ต่ำกว่า ${p[1]} (เงินไหลออกสุดขั้ว) → ซื้อรอเด้ง` : `สูงกว่า ${100 - p[1]} (เงินไหลเข้าสุดขั้ว) → Short รอย่อ`}`,
+  (D, p, i, L) => `TRIX${p[0]} = ${trix(D, p[0])[i].toFixed(3)} ตัด${L ? 'ขึ้นเหนือ' : 'ลงต่ำกว่า'}เส้น Signal ${p[1]} → โมเมนตัม${L ? 'ขาขึ้น' : 'ขาลง'}`,
+];
+// หาแท่งที่สัญญาณเริ่มเกิด (ย้อนจากแท่งก่อนเข้าเทรด) แล้วอธิบายเหตุผล
+function whyEntry(T, o) {
+  try {
+    const sym = SYMS[o.j], D = M.data[sym][T.tf], L = o.side === 'BUY' || o.side === 'เปิด LONG', S = getState(L ? D : M.inv[sym][T.tf], T);
+    let b = o.i - 1; while (b > 2 && S[b - 1]) b--;
+    const txt = WHY[T.f](D, T.p, b, L);
+    return txt + (b < o.i - 1 ? ` · สัญญาณเริ่มตั้งแต่ ${dt(D.t[b])} และยังอยู่จนถึงตอนเข้า` : '');
+  } catch (e) { return 'เข้าตามสัญญาณของเทคนิค'; }
+}
+// จับคู่คำสั่งเปิด-ปิดให้เป็น "ไม้" (1 ไม้ = เข้า 1 ครั้ง + ออก 1 ครั้ง)
+function roundTrips(T, orders) {
+  const open = {}, out = [];
+  for (const o of orders) { const k = o.port + '|' + o.sym;
+    if (o.side === 'BUY' || o.side.startsWith('เปิด')) open[k] = { port: o.port, sym: o.sym, long: o.side !== 'เปิด SHORT', t0: o.t, p0: o.px, q: o.q, fee0: o.fee, why: whyEntry(T, o) };
+    else if (open[k]) { const r = open[k]; delete open[k]; r.t1 = o.t; r.p1 = o.px; r.exit = o.why; r.net = o.pnl == null ? null : o.port ? o.pnl - r.fee0 : o.pnl; out.push(r); } }
+  for (const k in open) { const r = open[k], px = M.last[r.sym]; r.live = 1; r.p1 = px; r.net = r.port ? (r.long ? 1 : -1) * r.q * (px - r.p0) - r.fee0 : r.q * (1 - FEE) * px - r.q * r.p0; out.push(r); }
+  return out.sort((a, b) => b.t0 - a.t0);
+}
+function tripRows(trips) {
+  const N = trips.length;
+  return trips.slice(0, 300).map((r, k) => `<tr style="cursor:default"><td class="mu">${N - k}</td><td style="color:${r.port ? '#3b9dff' : '#f0b90b'}">${r.port ? 'Futures' : 'Spot'}</td><td>${r.sym.replace('USDT', '')}</td><td class="${r.long ? 'up' : 'dn'}">${r.port ? (r.long ? 'Long' : 'Short') : 'ซื้อ'}</td>
+  <td>${dt(r.t0)}</td><td class="num">${P(r.p0)}</td><td>${r.live ? '<span class="tag h">ยังถืออยู่</span>' : dt(r.t1)}</td><td class="num">${P(r.p1)}</td><td class="num">${+r.q.toFixed(5)}</td>
+  <td class="num ${r.net == null ? '' : cls(r.net)}">${r.net == null ? '–' : (r.net >= 0 ? '+' : '') + money(r.net)}</td><td class="num ${r.net == null ? '' : cls(r.net)}">${r.net == null ? '–' : pct(r.net / (r.p0 * r.q) * 100)}</td>
+  <td class="cm">${esc(r.why)}</td><td>${r.live ? '–' : esc(r.exit)}</td></tr>`).join('') || '<tr><td colspan="13" class="mu">ยังไม่มีไม้เทรด</td></tr>';
+}
+function liveDlg() { const el = $('tripBody'); if (!el || openI < 0) return; const T = R[openI].T, ls = { trades: [], t: [], eq: [] }, lf = { trades: [], t: [], eq: [] }; simPort(M, T, 0, ls); simPort(M, T, 1, lf); el.innerHTML = tripRows(roundTrips(T, ls.trades.concat(lf.trades).sort((a, b) => a.t - b.t))); }
+
 // ---------- รายละเอียด AI ----------
 function canvas(id) { const c = $(id), r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1; c.width = r.width * d; c.height = r.height * d; const g = c.getContext('2d'); g.scale(d, d); return [g, r.width, r.height]; }
 function drawEq(ls, lf) {
@@ -401,6 +488,7 @@ function openTrader(i) {
   const r = R[i], T = r.T, fam = FAMS[T.f], ls = { trades: [], t: [], eq: [] }, lf = { trades: [], t: [], eq: [] };
   simPort(M, T, 0, ls); simPort(M, T, 1, lf);
   const all = ls.trades.concat(lf.trades).sort((a, b) => b.t - a.t);
+  const trips = roundTrips(T, ls.trades.concat(lf.trades).sort((a, b) => a.t - b.t)); openI = i;
   const g = (k, v, c) => `<div class="tile"><div class="k">${k}</div><div class="v ${c || ''}" style="font-size:16px">${v}</div></div>`;
   const hold = (p, k) => SYMS.map((s, j) => p.qty[j] ? `${k && p.qty[j] < 0 ? 'Short ' : k ? 'Long ' : ''}${+Math.abs(p.qty[j]).toFixed(5)} ${s.replace('USDT', '')}` : '').filter(Boolean).join(' · ') || 'ไม่มีสถานะเปิด';
   const port = (name, p, k) => `<b>${name}</b><div class="grid">${g('มูลค่าพอร์ต (USDT)', money(p.eq))}${g('กำไร/ขาดทุน', (p.eq >= START_CASH ? '+' : '') + money(p.eq - START_CASH), cls(p.eq - START_CASH))}${g('การเติบโต', pct(g1(p.eq)), cls(g1(p.eq)))}${g('เทรดที่ปิดแล้ว', p.tr)}${g('Win rate', p.tr ? (p.win / p.tr * 100).toFixed(0) + '%' : '–')}${g('Max Drawdown', (p.mdd * 100).toFixed(2) + '%')}${g('ค่าธรรมเนียมรวม', money(p.fees))}</div><div class="sub" style="margin:-6px 0 12px">${p.liq ? 'ถูกล้างพอร์ต' : 'ถืออยู่: ' + hold(p, k)}</div>`;
@@ -409,17 +497,19 @@ function openTrader(i) {
   ${port('พอร์ต Spot', r.s, 0)}${port('พอร์ต Futures/Margin', r.f, 1)}
   <b>การเติบโตของพอร์ต</b><span class="lg sub"><i style="background:#f0b90b"></i>Spot<i style="background:#3b9dff"></i>Futures/Margin</span><canvas id="cEq"></canvas>
   <b>กราฟ ${T.tf} พร้อมจุดเทรด</b> <span class="seg" id="symSeg">${SYMS.map((s, j) => `<button data-s="${s}" class="${j ? '' : 'on'}">${s.replace('USDT', '')}</button>`).join('')}</span><span class="lg sub"><i style="background:#f0b90b"></i>Spot<i style="background:#3b9dff"></i>Futures · ▲ ซื้อ/Long ▼ ขาย/Short (สีจาง = ปิดสถานะ)</span><canvas id="cCd"></canvas>
+  <b>ประวัติการเทรดแต่ละไม้</b> <span class="mu">${trips.length.toLocaleString()} ไม้${trips.length > 300 ? ' · แสดง 300 ล่าสุด' : ''} · กำไร/ขาดทุนหักค่าธรรมเนียมแล้ว (ไม่รวม Funding)</span>
+  <div class="tb" style="max-height:380px;overflow-y:auto;margin:6px 0 14px"><table><thead><tr><th>ไม้ที่</th><th>พอร์ต</th><th>คู่</th><th>ฝั่ง</th><th>เวลาเข้า</th><th class="num">ราคาเข้า</th><th>เวลาออก</th><th class="num">ราคาออก/ล่าสุด</th><th class="num">ปริมาณ</th><th class="num">กำไร/ขาดทุน</th><th class="num">%</th><th>Comment: เข้าเทรดเพราะ</th><th>ออกเพราะ</th></tr></thead><tbody id="tripBody">${tripRows(trips)}</tbody></table></div>
   <b>ประวัติคำสั่ง</b> <span class="mu">${all.length.toLocaleString()} คำสั่ง${all.length > 300 ? ' · แสดง 300 ล่าสุด' : ''}</span>
   <div class="tb" style="max-height:300px;overflow-y:auto;margin-top:6px"><table><thead><tr><th>เวลา</th><th>พอร์ต</th><th>คู่</th><th>คำสั่ง</th><th class="num">ราคา</th><th class="num">ปริมาณ</th><th class="num">มูลค่า</th><th class="num">ค่าธรรมเนียม</th><th class="num">กำไร/ขาดทุน</th><th>เหตุผล</th></tr></thead><tbody>${all.slice(0, 300).map(t => `<tr style="cursor:default"><td>${dt(t.t)}</td><td style="color:${t.port ? '#3b9dff' : '#f0b90b'}">${t.port ? 'Futures' : 'Spot'}</td><td>${t.sym.replace('USDT', '')}</td><td class="${/BUY|LONG$/.test(t.side) && !t.side.startsWith('ปิด') ? 'up' : t.side.startsWith('ปิด') ? 'mu' : 'dn'}">${t.side}</td><td class="num">${t.px < 10 ? t.px.toFixed(4) : money(t.px)}</td><td class="num">${+t.q.toFixed(5)}</td><td class="num">${money(t.px * t.q)}</td><td class="num">${t.fee.toFixed(4)}</td><td class="num ${t.pnl == null ? '' : cls(t.pnl)}">${t.pnl == null ? '' : (t.pnl >= 0 ? '+' : '') + money(t.pnl)}</td><td>${t.why}</td></tr>`).join('') || '<tr><td colspan="10" class="mu">ยังไม่มีคำสั่ง</td></tr>'}</tbody></table></div>`;
-  $('ov').classList.add('on'); $('dlgX').onclick = () => $('ov').classList.remove('on'); drawEq(ls, lf); drawCandles(T, SYMS[0], all);
+  $('ov').classList.add('on'); $('dlgX').onclick = () => { $('ov').classList.remove('on'); openI = -1; }; drawEq(ls, lf); drawCandles(T, SYMS[0], all);
   $('symSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('symSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); drawCandles(T, b.dataset.s, all); };
 }
 
 // ---------- events ----------
 document.querySelectorAll('th.s').forEach(th => th.onclick = () => { const k = th.dataset.s; if (sortK === k) sortD = -sortD; else { sortK = k; sortD = -1; } if (R) renderRank(); });
 $('rkBody').onclick = e => { const tr = e.target.closest('tr[data-i]'); if (tr) openTrader(+tr.dataset.i); };
-$('ov').onclick = e => { if (e.target === $('ov')) $('ov').classList.remove('on'); };
-function setMode(m) { if (busy) return; mode = m; try { localStorage.setItem('atr_mode', m); } catch (e) {} $('mLive').classList.toggle('on', m === 'live'); $('mDemo').classList.toggle('on', m === 'demo'); clearInterval(cdT); if (m === 'demo') END = 0; run(); }
+$('ov').onclick = e => { if (e.target === $('ov')) { $('ov').classList.remove('on'); openI = -1; } };
+function setMode(m) { if (busy) return; mode = m; try { localStorage.setItem('atr_mode', m); } catch (e) {} $('mLive').classList.toggle('on', m === 'live'); $('mDemo').classList.toggle('on', m === 'demo'); clearInterval(cdT); if (m === 'demo') { END = 0; rtStop(); } run(); }
 $('mLive').onclick = () => setMode('live'); $('mDemo').onclick = $('goDemo').onclick = () => setMode('demo');
 $('btnRef').onclick = () => { if (mode === 'demo') END = 0; run(); };
 setInterval(() => { if (mode === 'live' && Date.now() >= LIVE_START && Date.now() < LIVE_START + DAYS * DAY + 6e5) run(); }, 5 * 60e3);   // แข่งสด: อัปเดตเองทุก 5 นาที
